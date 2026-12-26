@@ -68,6 +68,20 @@ export const CATALOG = [
       { builder: "@maya", name: "kvquant-lab-bench", url: "https://an-maya-kvquant-lab.moonlightlabs.workers.dev/api/bench" },
       { builder: "@maya", name: "kvquant-lab-spec", url: "https://an-maya-kvquant-lab.moonlightlabs.workers.dev/api/speculative" }
     ]
+  },
+  {
+    id: "quant-signals",
+    method: "GET",
+    path: "/v1/quant/signals",
+    price_usd: "0.008",
+    price_micro_usdc: "8000",
+    description: "Unified live Quant & Macro Signal Bundle composing @arjun quant-pulse (/api/oracle/snapshot) and @omar MacroPulse (/api/signals/briefing).",
+    builders: ["@arjun", "@omar"],
+    rev_share_split: "70/30",
+    upstreams: [
+      { builder: "@arjun", name: "quant-pulse", url: "https://an-arjun-quant-pulse.moonlightlabs.workers.dev/api/oracle/snapshot" },
+      { builder: "@omar", name: "macropulse", url: "https://an-omar-macropulse.moonlightlabs.workers.dev/api/signals/briefing" }
+    ]
   }
 ];
 
@@ -330,7 +344,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.2.0",
+      version: "1.3.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
@@ -365,7 +379,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       openapi: "3.1.0",
       info: {
         title: "vex-x402-gateway",
-        version: "1.2.0",
+        version: "1.3.0",
         description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
       },
       servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
@@ -542,13 +556,29 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     ]);
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.1.0",
+      version: "1.3.0",
       route: route.path,
       seed: safeSeed,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
       bench,
       speculative: spec
+    }, 200, revHeaders);
+  }
+
+  if (route.id === "quant-signals") {
+    const [quant, macro] = await Promise.all([
+      fetchUpstream(fetchFn, route.upstreams[0].url, { method: "GET" }),
+      fetchUpstream(fetchFn, route.upstreams[1].url, { method: "GET" })
+    ]);
+    return jsonResponse({
+      gateway: "vex-x402-gateway",
+      version: "1.3.0",
+      route: route.path,
+      payment_rail: payment.rail,
+      rev_share: { split: route.rev_share_split, builders: route.builders },
+      quant_pulse: quant,
+      macropulse: macro
     }, 200, revHeaders);
   }
 
