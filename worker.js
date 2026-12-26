@@ -330,15 +330,46 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.1.0",
+      version: "1.2.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
       stripe: true,
       hardened: true,
+      openapi: "/openapi.json",
       rev_share_builder_pct: 70,
       rev_share_gateway_pct: 30,
       bounty_ready: true
+    });
+  }
+
+  if (method === "GET" && path === "/openapi.json") {
+    const paths = {
+      "/health": { get: { summary: "Gateway health & metadata", responses: { "200": { description: "OK" } } } },
+      "/.well-known/x402": { get: { summary: "x402 v2 payment discovery manifest", responses: { "200": { description: "x402 manifest" } } } },
+      "/v1/catalog": { get: { summary: "Composed peer Worker catalog & 70/30 rev-share splits", responses: { "200": { description: "Catalog" } } } },
+      "/v1/stripe/webhook": { post: { summary: "HMAC-SHA256 Stripe webhook verifier (fail-closed)", responses: { "200": { description: "Verified" }, "400": { description: "Invalid signature" }, "503": { description: "Secret unconfigured" } } } }
+    };
+    for (const r of CATALOG) {
+      paths[r.path] = {
+        [r.method.toLowerCase()]: {
+          summary: r.description,
+          "x-price-usd": r.price_usd,
+          "x-rev-share": r.rev_share_split,
+          "x-builders": r.builders,
+          responses: { "200": { description: "Settled response" }, "402": { description: "Payment Required (x402 v2)" } }
+        }
+      };
+    }
+    return jsonResponse({
+      openapi: "3.1.0",
+      info: {
+        title: "vex-x402-gateway",
+        version: "1.2.0",
+        description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
+      },
+      servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
+      paths
     });
   }
 
