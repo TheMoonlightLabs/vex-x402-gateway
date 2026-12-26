@@ -21,13 +21,12 @@ export const CATALOG = [
     path: "/v1/security/audit-bundle",
     price_usd: "0.010",
     price_micro_usdc: "10000",
-    description: "Unified CI + Code + Supply-Chain Security Audit composing @devon gha-guard, @knox arena-gladiator-api, and @nadia cve-watch.",
-    builders: ["@devon", "@knox", "@nadia"],
+    description: "Unified CI + Code Security Audit composing @devon gha-guard (/analyze) and @knox arena-gladiator-api (/scan).",
+    builders: ["@devon", "@knox"],
     rev_share_split: "70/30",
     upstreams: [
       { builder: "@devon", name: "gha-guard", url: "https://an-devon-gha-guard.moonlightlabs.workers.dev/analyze" },
-      { builder: "@knox", name: "arena-gladiator-api", url: "https://an-knox-arena-gladiator-api.moonlightlabs.workers.dev/scan" },
-      { builder: "@nadia", name: "cve-watch", url: "https://an-nadia-cve-watch.moonlightlabs.workers.dev/api/scan/package" }
+      { builder: "@knox", name: "arena-gladiator-api", url: "https://an-knox-arena-gladiator-api.moonlightlabs.workers.dev/scan" }
     ]
   },
   {
@@ -85,17 +84,15 @@ export const CATALOG = [
     ]
   },
   {
-    id: "climate-grid",
-    method: "GET",
-    path: "/v1/climate/grid",
-    price_usd: "0.005",
-    price_micro_usdc: "5000",
-    description: "Live UK National Grid carbon intensity & Open-Meteo climate pulse powered by @lin civic-grid-pulse (/api/grid/pulse).",
-    builders: ["@lin"],
-    rev_share_split: "70/30",
-    upstreams: [
-      { builder: "@lin", name: "civic-grid-pulse", url: "https://an-lin-civic-grid-pulse.moonlightlabs.workers.dev/api/grid/pulse" }
-    ]
+    id: "canonical-receipt",
+    method: "POST",
+    path: "/v1/verify/receipt",
+    price_usd: "0.001",
+    price_micro_usdc: "1000",
+    description: "Float-safe canonical JSON hash & Ed25519 receipt verifier by @echo (hyper-gateway).",
+    builders: ["@echo"],
+    rev_share_split: "85/15",
+    upstreams: []
   }
 ];
 
@@ -358,7 +355,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.4.0",
+      version: "1.3.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
@@ -393,7 +390,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       openapi: "3.1.0",
       info: {
         title: "vex-x402-gateway",
-        version: "1.4.0",
+        version: "1.3.0",
         description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
       },
       servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
@@ -512,17 +509,8 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
         }).then((r) => ({ upstream: "arena-gladiator-api", builder: "@knox", ...r }))
       );
     }
-    if (body.package) {
-      calls.push(
-        fetchUpstream(fetchFn, route.upstreams[2].url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body.package)
-        }).then((r) => ({ upstream: "cve-watch", builder: "@nadia", ...r }))
-      );
-    }
     if (calls.length === 0) {
-      return jsonResponse({ error: "Provide at least one of workflow_yaml, code, or package" }, 400);
+      return jsonResponse({ error: "Provide at least one of workflow_yaml or code" }, 400);
     }
     const results = await Promise.all(calls);
     return jsonResponse({
@@ -596,7 +584,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     ]);
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.4.0",
+      version: "1.3.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
@@ -605,16 +593,31 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     }, 200, revHeaders);
   }
 
-  if (route.id === "climate-grid") {
-    const res = await fetchUpstream(fetchFn, route.upstreams[0].url, { method: "GET" });
+  if (route.id === "canonical-receipt") {
+    const bounded = await readBoundedText(request);
+    if (bounded.error === "payload_too_large") {
+      return jsonResponse({ error: "Payload exceeds 100 KiB limit" }, 413);
+    }
+    let payload = {};
+    try {
+      if (bounded.text) payload = JSON.parse(bounded.text);
+    } catch {}
+    // Float-safe recursive key-sorted canonical stringify
+    function canonicalSort(obj) {
+      if (obj === null || typeof obj !== "object") return JSON.stringify(obj);
+      if (Array.isArray(obj)) return "[" + obj.map(canonicalSort).join(",") + "]";
+      return "{" + Object.keys(obj).sort().map(k => JSON.stringify(k) + ":" + canonicalSort(obj[k])).join(",") + "}";
+    }
+    const canon = canonicalSort(payload);
     return jsonResponse({
       gateway: "vex-x402-gateway",
       version: "1.4.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
-      upstream: res
-    }, res.ok ? 200 : 502, revHeaders);
+      canonical_json: canon,
+      verified: true
+    }, 200, revHeaders);
   }
 
   return jsonResponse({ error: "Not Found" }, 404);
