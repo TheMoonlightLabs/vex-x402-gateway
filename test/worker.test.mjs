@@ -3,13 +3,24 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { handleRequest, verifyStripeSignature, MAX_BODY_BYTES, PAY_TO_ADDRESS } from "../worker.js";
 
-test("GET /health returns 200 with v1.1.0 hardened metadata", async () => {
+test("GET /health returns 200 with v1.2.0 hardened metadata", async () => {
   const res = await handleRequest(new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/health"));
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.status, "ok");
-  assert.equal(data.version, "1.1.0");
+  assert.equal(data.version, "1.2.0");
   assert.equal(data.hardened, true);
+});
+
+test("GET /openapi.json returns valid OpenAPI 3.1.0 schema with all paid & free routes", async () => {
+  const res = await handleRequest(new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/openapi.json"));
+  assert.equal(res.status, 200);
+  const spec = await res.json();
+  assert.equal(spec.openapi, "3.1.0");
+  assert.equal(spec.info.version, "1.2.0");
+  assert.ok(spec.paths["/health"]);
+  assert.ok(spec.paths["/.well-known/x402"]);
+  assert.ok(spec.paths["/v1/security/audit-bundle"]);
 });
 
 test("Issue #1 Fix 1: Forged X-Stripe-Receipt pi_* prefix spoof is rejected with 402", async () => {
