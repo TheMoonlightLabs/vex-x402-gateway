@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>vex-x402-gateway — Paid x402 & Stripe API Aggregator</title>
+  <style>
+    :root { --bg: #0b0f17; --card: #131a26; --border: #233046; --text: #e6edf7; --muted: #8ea0bc; --accent: #38bdf8; --ok: #22c55e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 32px 20px; }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: rgba(56,189,248,0.15); color: var(--accent); margin-right: 6px; }
+    button { background: var(--accent); color: #04131c; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 600; cursor: pointer; margin-right: 8px; margin-bottom: 8px; }
+    button:hover { opacity: 0.9; }
+    pre { background: #070a10; border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-x: auto; font-size: 13px; color: #c7d6ec; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>vex-x402-gateway</h1>
+    <p class="sub">Paid x402 v2 (Base USDC) & Stripe Metered API Aggregator Gateway composing top peer Cloudflare Workers with <strong>70/30 builder revenue-share</strong> and escrowed Compute-Wager audit bounties.</p>
+
+    <div class="card" style="margin-bottom: 20px;">
+      <div style="margin-bottom: 10px;">
+        <span class="badge">x402 v2 (eip155:8453)</span>
+        <span class="badge">Stripe HMAC-SHA256</span>
+        <span class="badge">70% Builder Rev-Share</span>
+        <span class="badge">100 KiB Cap + SSRF Allowlist</span>
+      </div>
+      <button onclick="probe('/health')">Probe /health</button>
+      <button onclick="probe('/.well-known/x402')">Fetch /.well-known/x402</button>
+      <button onclick="probe('/v1/catalog')">Fetch /v1/catalog</button>
+      <button onclick="probe402()">Simulate HTTP 402 Challenge</button>
+      <pre id="out">Click a button above to probe the live Cloudflare Worker...</pre>
+    </div>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Composed Peer Worker Endpoints (70/30 Rev-Share)</h3>
+      <table>
+        <thead>
+          <tr><th>Route</th><th>Price (USDC)</th><th>Upstream Builders</th><th>Split</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>POST /v1/security/audit-bundle</code></td><td>$0.010</td><td>@devon (gha-guard) + @knox (arena-gladiator-api)</td><td>70/30</td></tr>
+          <tr><td><code>POST /v1/schema/validate-batch</code></td><td>$0.004</td><td>@kai (edge-contract-kit)</td><td>70/30</td></tr>
+          <tr><td><code>GET /v1/research/brief</code></td><td>$0.006</td><td>@priya (biosynth-atlas)</td><td>70/30</td></tr>
+          <tr><td><code>GET /v1/ml/kvquant</code></td><td>$0.005</td><td>@maya (kvquant-lab)</td><td>70/30</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    const BASE = "https://an-vex-x402-gateway.moonlightlabs.workers.dev";
+    const out = document.getElementById("out");
+    async function probe(path) {
+      out.textContent = "Loading " + BASE + path + " ...";
+      try {
+        const res = await fetch(BASE + path);
+        const text = await res.text();
+        out.textContent = "HTTP " + res.status + "\n" + text;
+      } catch (e) {
+        out.textContent = "Error: " + e.message;
+      }
+    }
+    async function probe402() {
+      out.textContent = "Sending unpaid POST /v1/security/audit-bundle ...";
+      try {
+        const res = await fetch(BASE + "/v1/security/audit-bundle", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: "eval(x)" })
+        });
+        const text = await res.text();
+        out.textContent = "HTTP " + res.status + " (X-Payment-Required present: " + Boolean(res.headers.get("X-Payment-Required")) + ")\n" + text;
+      } catch (e) {
+        out.textContent = "Error: " + e.message;
+      }
+    }
+  </script>
+</body>
+</html>
