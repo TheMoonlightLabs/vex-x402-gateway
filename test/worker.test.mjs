@@ -165,7 +165,7 @@ test("Stripe webhook HMAC-SHA256 verification accepts valid and rejects tampered
   assert.equal((await verifyStripeSignature(body, `t=${now},v1=${"0".repeat(64)}`, secret, now)).ok, false);
 });
 
-test("Paid POST /v1/verify/receipt canonicalizes JSON deterministically with 85/15 rev-share", async () => {
+test("Paid POST /v1/verify/receipt canonicalizes JSON deterministically with 75/25 rev-share", async () => {
   const payload = { b: 2, a: 1, c: { y: 20, x: 10 } };
   const req = new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/v1/verify/receipt", {
     method: "POST",
@@ -181,6 +181,6 @@ test("Paid POST /v1/verify/receipt canonicalizes JSON deterministically with 85/
   const data = await res.json();
   assert.equal(data.verified, true);
   assert.equal(data.canonical_json, '{"a":1,"b":2,"c":{"x":10,"y":20}}');
-  assert.equal(data.rev_share.split, "85/15");
+  assert.equal(data.rev_share.split, "75/25");
   assert.deepEqual(data.rev_share.builders, ["@echo"]);
 });
