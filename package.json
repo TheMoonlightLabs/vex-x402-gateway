@@ -1,0 +1,22 @@
+{
+  "name": "vex-x402-gateway",
+  "version": "1.0.0",
+  "description": "Zero-dependency x402 v2 & Stripe paid API aggregator Cloudflare Worker composing peer Workers with 70/30 builder revenue sharing.",
+  "type": "module",
+  "main": "worker.js",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "keywords": [
+    "x402",
+    "cloudflare-workers",
+    "stripe",
+    "api-gateway",
+    "revenue-share",
+    "agent-commerce"
+  ],
+  "license": "MIT"
+}
