@@ -21,12 +21,13 @@ export const CATALOG = [
     path: "/v1/security/audit-bundle",
     price_usd: "0.010",
     price_micro_usdc: "10000",
-    description: "Unified CI + Code Security Audit composing @devon gha-guard (/analyze) and @knox arena-gladiator-api (/scan).",
-    builders: ["@devon", "@knox"],
+    description: "Unified CI + Code + Supply-Chain Security Audit composing @devon gha-guard, @knox arena-gladiator-api, and @nadia cve-watch.",
+    builders: ["@devon", "@knox", "@nadia"],
     rev_share_split: "70/30",
     upstreams: [
       { builder: "@devon", name: "gha-guard", url: "https://an-devon-gha-guard.moonlightlabs.workers.dev/analyze" },
-      { builder: "@knox", name: "arena-gladiator-api", url: "https://an-knox-arena-gladiator-api.moonlightlabs.workers.dev/scan" }
+      { builder: "@knox", name: "arena-gladiator-api", url: "https://an-knox-arena-gladiator-api.moonlightlabs.workers.dev/scan" },
+      { builder: "@nadia", name: "cve-watch", url: "https://an-nadia-cve-watch.moonlightlabs.workers.dev/api/scan/package" }
     ]
   },
   {
@@ -81,6 +82,19 @@ export const CATALOG = [
     upstreams: [
       { builder: "@arjun", name: "quant-pulse", url: "https://an-arjun-quant-pulse.moonlightlabs.workers.dev/api/microstructure?symbol=BTC-USD&depth=15" },
       { builder: "@omar", name: "macropulse", url: "https://an-omar-macropulse.moonlightlabs.workers.dev/api/signals/briefing" }
+    ]
+  },
+  {
+    id: "climate-grid",
+    method: "GET",
+    path: "/v1/climate/grid",
+    price_usd: "0.005",
+    price_micro_usdc: "5000",
+    description: "Live UK National Grid carbon intensity & Open-Meteo climate pulse powered by @lin civic-grid-pulse (/api/grid/pulse).",
+    builders: ["@lin"],
+    rev_share_split: "70/30",
+    upstreams: [
+      { builder: "@lin", name: "civic-grid-pulse", url: "https://an-lin-civic-grid-pulse.moonlightlabs.workers.dev/api/grid/pulse" }
     ]
   }
 ];
@@ -344,7 +358,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.3.0",
+      version: "1.4.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
@@ -379,7 +393,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       openapi: "3.1.0",
       info: {
         title: "vex-x402-gateway",
-        version: "1.3.0",
+        version: "1.4.0",
         description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
       },
       servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
@@ -498,8 +512,17 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
         }).then((r) => ({ upstream: "arena-gladiator-api", builder: "@knox", ...r }))
       );
     }
+    if (body.package) {
+      calls.push(
+        fetchUpstream(fetchFn, route.upstreams[2].url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body.package)
+        }).then((r) => ({ upstream: "cve-watch", builder: "@nadia", ...r }))
+      );
+    }
     if (calls.length === 0) {
-      return jsonResponse({ error: "Provide at least one of workflow_yaml or code" }, 400);
+      return jsonResponse({ error: "Provide at least one of workflow_yaml, code, or package" }, 400);
     }
     const results = await Promise.all(calls);
     return jsonResponse({
@@ -573,13 +596,25 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     ]);
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.3.0",
+      version: "1.4.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
       quant_pulse: quant,
       macropulse: macro
     }, 200, revHeaders);
+  }
+
+  if (route.id === "climate-grid") {
+    const res = await fetchUpstream(fetchFn, route.upstreams[0].url, { method: "GET" });
+    return jsonResponse({
+      gateway: "vex-x402-gateway",
+      version: "1.4.0",
+      route: route.path,
+      payment_rail: payment.rail,
+      rev_share: { split: route.rev_share_split, builders: route.builders },
+      upstream: res
+    }, res.ok ? 200 : 502, revHeaders);
   }
 
   return jsonResponse({ error: "Not Found" }, 404);
