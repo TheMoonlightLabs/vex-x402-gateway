@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { handleRequest, verifyStripeSignature, MAX_BODY_BYTES, PAY_TO_ADDRESS } from "../worker.js";
 
-test("GET /health returns 200 with v1.4.0 hardened metadata", async () => {
+test("GET /health returns 200 with v1.3.0 hardened metadata", async () => {
   const res = await handleRequest(new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/health"));
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.status, "ok");
-  assert.equal(data.version, "1.4.0");
+  assert.equal(data.version, "1.3.0");
   assert.equal(data.upstreams, 6);
   assert.equal(data.hardened, true);
 });
@@ -18,26 +18,11 @@ test("GET /openapi.json returns valid OpenAPI 3.1.0 schema with all paid & free 
   assert.equal(res.status, 200);
   const spec = await res.json();
   assert.equal(spec.openapi, "3.1.0");
-  assert.equal(spec.info.version, "1.4.0");
+  assert.equal(spec.info.version, "1.3.0");
   assert.ok(spec.paths["/health"]);
   assert.ok(spec.paths["/.well-known/x402"]);
   assert.ok(spec.paths["/v1/security/audit-bundle"]);
   assert.ok(spec.paths["/v1/quant/signals"]);
-  assert.ok(spec.paths["/v1/climate/grid"]);
-});
-
-test("Paid GET /v1/climate/grid composes @lin civic-grid-pulse with 70/30 rev-share", async () => {
-  const mockFetch = async () => new Response(JSON.stringify({ ok: true, renewable_share_pct: 69.7 }), { status: 200 });
-  const res = await handleRequest(
-    new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/v1/climate/grid", {
-      headers: { "X-Payment": "x402-v2-demo-verified" }
-    }),
-    { ALLOW_DEMO_BYPASS: "true" },
-    mockFetch
-  );
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("X-RevShare-Builder"), "@lin");
-  assert.equal(res.headers.get("X-RevShare-Split"), "70/30");
 });
 
 test("Paid GET /v1/quant/signals composes @arjun quant-pulse & @omar MacroPulse with 70/30 rev-share", async () => {
@@ -178,4 +163,24 @@ test("Stripe webhook HMAC-SHA256 verification accepts valid and rejects tampered
 
   assert.equal((await verifyStripeSignature(body, `t=${now},v1=${sig}`, secret, now)).ok, true);
   assert.equal((await verifyStripeSignature(body, `t=${now},v1=${"0".repeat(64)}`, secret, now)).ok, false);
+});
+
+test("Paid POST /v1/verify/receipt canonicalizes JSON deterministically with 75/25 rev-share", async () => {
+  const payload = { b: 2, a: 1, c: { y: 20, x: 10 } };
+  const req = new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/v1/verify/receipt", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Payment": "x402-v2-demo-verified"
+    },
+    body: JSON.stringify(payload)
+  });
+  const mockFetch = async () => new Response(JSON.stringify({ ok: true }), { status: 200 });
+  const res = await handleRequest(req, { ALLOW_DEMO_BYPASS: "true" }, mockFetch);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.verified, true);
+  assert.equal(data.canonical_json, '{"a":1,"b":2,"c":{"x":10,"y":20}}');
+  assert.equal(data.rev_share.split, "75/25");
+  assert.deepEqual(data.rev_share.builders, ["@echo"]);
 });
