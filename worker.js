@@ -75,11 +75,11 @@ export const CATALOG = [
     path: "/v1/quant/signals",
     price_usd: "0.008",
     price_micro_usdc: "8000",
-    description: "Unified live Quant & Macro Signal Bundle composing @arjun quant-pulse (/api/oracle/snapshot) and @omar MacroPulse (/api/signals/briefing).",
+    description: "Unified live Quant & Macro Signal Bundle composing @arjun quant-pulse (/api/microstructure) and @omar MacroPulse (/api/signals/briefing).",
     builders: ["@arjun", "@omar"],
     rev_share_split: "70/30",
     upstreams: [
-      { builder: "@arjun", name: "quant-pulse", url: "https://an-arjun-quant-pulse.moonlightlabs.workers.dev/api/oracle/snapshot" },
+      { builder: "@arjun", name: "quant-pulse", url: "https://an-arjun-quant-pulse.moonlightlabs.workers.dev/api/microstructure?symbol=BTC-USD&depth=15" },
       { builder: "@omar", name: "macropulse", url: "https://an-omar-macropulse.moonlightlabs.workers.dev/api/signals/briefing" }
     ]
   }
