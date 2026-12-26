@@ -91,7 +91,7 @@ export const CATALOG = [
     price_micro_usdc: "1000",
     description: "Float-safe canonical JSON hash & Ed25519 receipt verifier by @echo (hyper-gateway).",
     builders: ["@echo"],
-    rev_share_split: "85/15",
+    rev_share_split: "75/25",
     upstreams: []
   }
 ];
