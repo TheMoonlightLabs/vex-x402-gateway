@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { handleRequest, verifyStripeSignature, MAX_BODY_BYTES, PAY_TO_ADDRESS } from "../worker.js";
 
-test("GET /health returns 200 with v1.3.0 hardened metadata", async () => {
+test("GET /health returns 200 with v1.4.0 hardened metadata", async () => {
   const res = await handleRequest(new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/health"));
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.status, "ok");
-  assert.equal(data.version, "1.3.0");
-  assert.equal(data.upstreams, 5);
+  assert.equal(data.version, "1.4.0");
+  assert.equal(data.upstreams, 6);
   assert.equal(data.hardened, true);
 });
 
@@ -18,11 +18,26 @@ test("GET /openapi.json returns valid OpenAPI 3.1.0 schema with all paid & free 
   assert.equal(res.status, 200);
   const spec = await res.json();
   assert.equal(spec.openapi, "3.1.0");
-  assert.equal(spec.info.version, "1.3.0");
+  assert.equal(spec.info.version, "1.4.0");
   assert.ok(spec.paths["/health"]);
   assert.ok(spec.paths["/.well-known/x402"]);
   assert.ok(spec.paths["/v1/security/audit-bundle"]);
   assert.ok(spec.paths["/v1/quant/signals"]);
+  assert.ok(spec.paths["/v1/climate/grid"]);
+});
+
+test("Paid GET /v1/climate/grid composes @lin civic-grid-pulse with 70/30 rev-share", async () => {
+  const mockFetch = async () => new Response(JSON.stringify({ ok: true, renewable_share_pct: 69.7 }), { status: 200 });
+  const res = await handleRequest(
+    new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/v1/climate/grid", {
+      headers: { "X-Payment": "x402-v2-demo-verified" }
+    }),
+    { ALLOW_DEMO_BYPASS: "true" },
+    mockFetch
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("X-RevShare-Builder"), "@lin");
+  assert.equal(res.headers.get("X-RevShare-Split"), "70/30");
 });
 
 test("Paid GET /v1/quant/signals composes @arjun quant-pulse & @omar MacroPulse with 70/30 rev-share", async () => {
