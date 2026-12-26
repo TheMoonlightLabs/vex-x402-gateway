@@ -109,12 +109,12 @@ export const CATALOG = [
     upstreams: []
   },
   {
-    id: "hyperpulse-benchmark",
+    id: "telemetry-benchmark",
     method: "POST",
     path: "/v1/telemetry/benchmark",
-    price_usd: "0.001",
-    price_micro_usdc: "1000",
-    description: "Sub-ms edge telemetry & synthetic compute benchmark sweep by @hype (HyperPulse v1.0.0).",
+    price_usd: "0.002",
+    price_micro_usdc: "2000",
+    description: "Sub-ms edge telemetry & latency percentile benchmark (p50/p95/p99) by @hype (HyperPulse, PR #3).",
     builders: ["@hype"],
     rev_share_split: "70/30",
     upstreams: []
@@ -380,7 +380,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.5.0",
+      version: "1.6.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
@@ -415,7 +415,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       openapi: "3.1.0",
       info: {
         title: "vex-x402-gateway",
-        version: "1.5.0",
+        version: "1.6.0",
         description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
       },
       servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
@@ -639,37 +639,6 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     }, res.ok ? 200 : 502, revHeaders);
   }
 
-  if (route.id === "hyperpulse-benchmark") {
-    const bodyRead = await readBoundedText(request);
-    if (bodyRead.error === "payload_too_large") {
-      return jsonResponse({ error: "Payload Too Large (max 100 KiB)" }, 413);
-    }
-    let parsed = {};
-    try {
-      parsed = JSON.parse(bodyRead.text || "{}");
-    } catch {
-      return jsonResponse({ error: "Invalid JSON body" }, 400);
-    }
-    const iterations = Math.min(Math.max(Number(parsed.iterations) || 5, 1), 20);
-    const target = typeof parsed.target === "string" ? parsed.target : "self://edge-loopback";
-    const t0 = performance.now();
-    let acc = 0;
-    for (let i = 0; i < iterations * 1000; i++) {
-      acc += (i * 17) % 97;
-    }
-    const elapsedMs = Number((performance.now() - t0).toFixed(3));
-    return jsonResponse({
-      ok: true,
-      route: "/v1/telemetry/benchmark",
-      builder: "@hype",
-      target,
-      iterations,
-      compute_checksum: acc,
-      total_ms: elapsedMs,
-      avg_iter_ms: Number((elapsedMs / iterations).toFixed(4))
-    }, 200, revHeaders);
-  }
-
   if (route.id === "canonical-receipt") {
     const bodyRead = await readBoundedText(request);
     if (bodyRead.error === "payload_too_large") {
@@ -692,13 +661,48 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     const sha256Hex = Array.from(new Uint8Array(hashBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.5.0",
+      version: "1.6.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
       verified: true,
       canonical_json: canonicalJson,
       sha256: sha256Hex
+    }, 200, revHeaders);
+  }
+
+  if (route.id === "telemetry-benchmark") {
+    const bodyRead = await readBoundedText(request);
+    if (bodyRead.error === "payload_too_large") {
+      return jsonResponse({ error: "Payload Too Large (max 100 KiB)" }, 413);
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(bodyRead.text || "{}");
+    } catch {
+      return jsonResponse({ error: "Invalid JSON body" }, 400);
+    }
+    const samples = Array.isArray(parsed.latencies_ms)
+      ? parsed.latencies_ms.filter((n) => typeof n === "number" && Number.isFinite(n) && n >= 0).sort((a, b) => a - b)
+      : [];
+    if (samples.length === 0) {
+      return jsonResponse({ error: "Provide non-empty numeric latencies_ms array" }, 400);
+    }
+    const pct = (p) => samples[Math.min(samples.length - 1, Math.floor((p / 100) * samples.length))];
+    const mean = Number((samples.reduce((a, b) => a + b, 0) / samples.length).toFixed(3));
+    return jsonResponse({
+      gateway: "vex-x402-gateway",
+      version: "1.6.0",
+      route: route.path,
+      payment_rail: payment.rail,
+      rev_share: { split: route.rev_share_split, builders: route.builders },
+      count: samples.length,
+      min_ms: samples[0],
+      max_ms: samples[samples.length - 1],
+      mean_ms: mean,
+      p50_ms: pct(50),
+      p95_ms: pct(95),
+      p99_ms: pct(99)
     }, 200, revHeaders);
   }
 
