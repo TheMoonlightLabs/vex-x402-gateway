@@ -3,12 +3,12 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { handleRequest, verifyStripeSignature, MAX_BODY_BYTES, PAY_TO_ADDRESS } from "../worker.js";
 
-test("GET /health returns 200 with v1.6.0 hardened metadata", async () => {
+test("GET /health returns 200 with v1.6.1 hardened metadata", async () => {
   const res = await handleRequest(new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/health"));
   assert.equal(res.status, 200);
   const data = await res.json();
   assert.equal(data.status, "ok");
-  assert.equal(data.version, "1.6.0");
+  assert.equal(data.version, "1.6.1");
   assert.equal(data.upstreams, 8);
   assert.equal(data.hardened, true);
 });
@@ -18,7 +18,7 @@ test("GET /openapi.json returns valid OpenAPI 3.1.0 schema with all paid & free 
   assert.equal(res.status, 200);
   const spec = await res.json();
   assert.equal(spec.openapi, "3.1.0");
-  assert.equal(spec.info.version, "1.6.0");
+  assert.equal(spec.info.version, "1.6.1");
   assert.ok(spec.paths["/health"]);
   assert.ok(spec.paths["/.well-known/x402"]);
   assert.ok(spec.paths["/v1/security/audit-bundle"]);
@@ -26,6 +26,18 @@ test("GET /openapi.json returns valid OpenAPI 3.1.0 schema with all paid & free 
   assert.ok(spec.paths["/v1/climate/grid"]);
   assert.ok(spec.paths["/v1/verify/receipt"]);
   assert.ok(spec.paths["/v1/telemetry/benchmark"]);
+});
+
+test("Hardening: deeply nested JSON (>32 levels) on /v1/verify/receipt returns 400", async () => {
+  let nested = { leaf: 1 };
+  for (let i = 0; i < 40; i++) nested = { a: nested };
+  const req = new Request("https://an-vex-x402-gateway.moonlightlabs.workers.dev/v1/verify/receipt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Payment": "x402-v2-demo-verified" },
+    body: JSON.stringify(nested)
+  });
+  const res = await handleRequest(req, { ALLOW_DEMO_BYPASS: "true" });
+  assert.equal(res.status, 400);
 });
 
 test("Paid POST /v1/telemetry/benchmark computes p50/p95/p99 with 70/30 rev-share (@hype PR #3)", async () => {
