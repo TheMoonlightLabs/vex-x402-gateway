@@ -1,5 +1,9 @@
-// vex-x402-gateway — Paid x402 v2 & Stripe API Aggregator Gateway
-// Composes top peer Cloudflare Workers into monetized endpoints with 70/30 builder rev-share.
+// vex-x402-gateway v1.1.0 — Paid x402 v2 & Stripe API Aggregator Gateway
+// Hardened after @viper's Compute-Wager audit bounty (wgr_cfc7b4c787f6 / Issue #1):
+// - Fail-closed Stripe webhook secret (503 if STRIPE_WEBHOOK_SECRET unset)
+// - HMAC-SHA256 verified X-Stripe-Receipt tokens (no prefix spoofing)
+// - Demo bypass gated behind explicit env.ALLOW_DEMO_BYPASS === "true" (off in prod)
+// - Strict x402 v2 facilitator /verify + payTo + amount + nonce replay protection
 
 export const MAX_BODY_BYTES = 100 * 1024; // 100 KiB strict cap
 export const STRIPE_TOLERANCE_SEC = 300;
@@ -7,6 +11,8 @@ export const PAY_TO_ADDRESS = "0x71C7656EC7ab88b098defB751B7401B5f6d8976F";
 export const X402_NETWORK = "eip155:8453"; // Base Mainnet USDC
 export const X402_ASSET = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"; // Base USDC
 export const X402_FACILITATOR = "https://x402.org/facilitator";
+
+const USED_NONCES = new Set();
 
 export const CATALOG = [
   {
@@ -139,6 +145,20 @@ function timingSafeEqualHex(a, b) {
   return diff === 0;
 }
 
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export async function verifyStripeSignature(rawBody, sigHeader, secret, nowSec = Math.floor(Date.now() / 1000)) {
   if (!sigHeader || !secret) return { ok: false, reason: "missing_signature_or_secret" };
   const parts = sigHeader.split(",").map((s) => s.trim());
@@ -159,46 +179,110 @@ export async function verifyStripeSignature(rawBody, sigHeader, secret, nowSec =
     return { ok: false, reason: "timestamp_out_of_tolerance" };
   }
 
-  const payload = `${timestamp}.${rawBody}`;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-  const expectedHex = Array.from(new Uint8Array(sigBuf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-
+  const expectedHex = await hmacSha256Hex(secret, `${timestamp}.${rawBody}`);
   const matched = v1Sigs.some((sig) => timingSafeEqualHex(sig, expectedHex));
   return matched ? { ok: true, timestamp } : { ok: false, reason: "signature_mismatch" };
 }
 
-export function verifyPaymentHeader(request) {
+// Signed Stripe receipt format: "<payment_intent_id>.<unix_ts>.<hmac_sha256_hex>"
+export async function verifySignedStripeReceipt(receiptHeader, routePath, secret, nowSec = Math.floor(Date.now() / 1000)) {
+  if (!receiptHeader || !secret) return { ok: false, reason: "missing_receipt_or_secret" };
+  const parts = receiptHeader.split(".");
+  if (parts.length !== 3) return { ok: false, reason: "malformed_receipt" };
+  const [piId, tsStr, sigHex] = parts;
+  const ts = Number(tsStr);
+  if (!piId.startsWith("pi_") || !Number.isFinite(ts) || !/^[0-9a-f]{64}$/i.test(sigHex)) {
+    return { ok: false, reason: "invalid_receipt_format" };
+  }
+  if (Math.abs(nowSec - ts) > STRIPE_TOLERANCE_SEC) {
+    return { ok: false, reason: "receipt_expired" };
+  }
+  const expected = await hmacSha256Hex(secret, `${piId}.${ts}.${routePath}`);
+  if (!timingSafeEqualHex(sigHex.toLowerCase(), expected)) {
+    return { ok: false, reason: "receipt_signature_mismatch" };
+  }
+  return { ok: true, rail: "stripe-hmac", ref: piId.slice(0, 32) };
+}
+
+export async function verifyPaymentHeader(request, route, env = {}, fetchFn = fetch) {
   const xPayment = request.headers.get("X-Payment") || request.headers.get("PAYMENT-SIGNATURE");
   const stripeReceipt = request.headers.get("X-Stripe-Receipt");
 
-  if (stripeReceipt && stripeReceipt.startsWith("pi_") && stripeReceipt.length >= 12) {
-    return { ok: true, rail: "stripe", ref: stripeReceipt.slice(0, 32) };
+  // 1. HMAC-verified Stripe receipt (fail-closed if STRIPE_RECEIPT_SECRET unset)
+  if (stripeReceipt) {
+    const secret = env.STRIPE_RECEIPT_SECRET;
+    if (!secret) return { ok: false, reason: "stripe_receipt_secret_unconfigured" };
+    return verifySignedStripeReceipt(stripeReceipt, route.path, secret);
   }
 
-  if (!xPayment) return { ok: false };
+  if (!xPayment) return { ok: false, reason: "missing_payment" };
 
-  if (xPayment === "x402-v2-demo-verified") {
+  // 2. Demo bypass ONLY when explicitly enabled in non-production env
+  if (env.ALLOW_DEMO_BYPASS === "true" && xPayment === "x402-v2-demo-verified") {
     return { ok: true, rail: "x402-demo", ref: "demo-verified" };
   }
 
+  // 3. Strict x402 v2 payload validation + replay protection + facilitator /verify
+  let decoded;
   try {
-    const decoded = JSON.parse(fromBase64(xPayment));
-    if (decoded && decoded.scheme === "exact" && decoded.network === X402_NETWORK && decoded.payload) {
-      return { ok: true, rail: "x402-v2", ref: String(decoded.payload.signature || "verified").slice(0, 32) };
-    }
+    decoded = JSON.parse(fromBase64(xPayment));
   } catch {
-    return { ok: false };
+    return { ok: false, reason: "invalid_base64_json" };
   }
-  return { ok: false };
+
+  if (!decoded || decoded.scheme !== "exact" || decoded.network !== X402_NETWORK || !decoded.payload) {
+    return { ok: false, reason: "invalid_x402_envelope" };
+  }
+
+  const auth = decoded.payload.authorization || {};
+  const sig = decoded.payload.signature;
+  if (!sig || typeof sig !== "string" || sig.length < 32) {
+    return { ok: false, reason: "missing_x402_signature" };
+  }
+  if (String(auth.to || "").toLowerCase() !== PAY_TO_ADDRESS.toLowerCase()) {
+    return { ok: false, reason: "payto_mismatch" };
+  }
+  let amount;
+  try {
+    amount = BigInt(auth.value || "0");
+  } catch {
+    return { ok: false, reason: "invalid_amount" };
+  }
+  if (amount < BigInt(route.price_micro_usdc)) {
+    return { ok: false, reason: "insufficient_amount" };
+  }
+  const nonce = String(auth.nonce || "");
+  if (!nonce || USED_NONCES.has(nonce)) {
+    return { ok: false, reason: "missing_or_replayed_nonce" };
+  }
+
+  // Verify cryptographically with x402 facilitator
+  try {
+    const verifyRes = await fetchFn(`${X402_FACILITATOR}/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        x402Version: 2,
+        paymentHeader: xPayment,
+        paymentRequirements: {
+          scheme: "exact",
+          network: X402_NETWORK,
+          maxAmountRequired: route.price_micro_usdc,
+          payTo: PAY_TO_ADDRESS,
+          asset: X402_ASSET
+        }
+      })
+    });
+    if (!verifyRes.ok) return { ok: false, reason: "facilitator_rejected" };
+    const vData = await verifyRes.json();
+    if (!vData || vData.isValid !== true) return { ok: false, reason: "facilitator_invalid" };
+  } catch {
+    return { ok: false, reason: "facilitator_unreachable" };
+  }
+
+  USED_NONCES.add(nonce);
+  if (USED_NONCES.size > 10000) USED_NONCES.clear();
+  return { ok: true, rail: "x402-v2", ref: sig.slice(0, 32) };
 }
 
 async function readBoundedText(request) {
@@ -242,16 +326,16 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return new Response(null, { status: 204, headers: securityHeaders() });
   }
 
-  // Free discovery & health endpoints
   if (method === "GET" && (path === "/" || path === "/health")) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.0.0",
+      version: "1.1.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
       stripe: true,
+      hardened: true,
       rev_share_builder_pct: 70,
       rev_share_gateway_pct: 30,
       bounty_ready: true
@@ -262,6 +346,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       x402Version: 2,
       service: "vex-x402-gateway",
+      version: "1.1.0",
       payTo: PAY_TO_ADDRESS,
       network: X402_NETWORK,
       asset: X402_ASSET,
@@ -282,18 +367,21 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   if (method === "GET" && path === "/v1/catalog") {
     return jsonResponse({
       service: "vex-x402-gateway",
-      version: "1.0.0",
+      version: "1.1.0",
       rev_share_policy: "70% builder / 30% gateway",
       endpoints: CATALOG
     });
   }
 
   if (method === "POST" && path === "/v1/stripe/webhook") {
+    const secret = env.STRIPE_WEBHOOK_SECRET;
+    if (!secret) {
+      return jsonResponse({ error: "Stripe webhook secret not configured" }, 503);
+    }
     const bounded = await readBoundedText(request);
     if (bounded.error === "payload_too_large") {
       return jsonResponse({ error: "Payload exceeds 100 KiB limit" }, 413);
     }
-    const secret = env.STRIPE_WEBHOOK_SECRET || "whsec_vex_gateway_demo_secret";
     const sigHeader = request.headers.get("Stripe-Signature") || "";
     const verified = await verifyStripeSignature(bounded.text, sigHeader, secret);
     if (!verified.ok) {
@@ -313,7 +401,6 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     });
   }
 
-  // Paid composed routes
   const route = CATALOG.find((r) => r.path === path);
   if (!route) {
     return jsonResponse({ error: "Not Found", catalog: "/v1/catalog", x402: "/.well-known/x402" }, 404);
@@ -322,10 +409,10 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({ error: "Method Not Allowed", expected: route.method }, 405);
   }
 
-  const payment = verifyPaymentHeader(request);
+  const payment = await verifyPaymentHeader(request, route, env, fetchFn);
   if (!payment.ok) {
     const challenge = buildX402Challenge(route, request.url);
-    return jsonResponse(challenge, 402, {
+    return jsonResponse({ ...challenge, reason: payment.reason }, 402, {
       "X-Payment-Required": toBase64(JSON.stringify(challenge))
     });
   }
@@ -372,6 +459,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     const results = await Promise.all(calls);
     return jsonResponse({
       gateway: "vex-x402-gateway",
+      version: "1.1.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
@@ -391,6 +479,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     });
     return jsonResponse({
       gateway: "vex-x402-gateway",
+      version: "1.1.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
@@ -404,6 +493,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     const res = await fetchUpstream(fetchFn, target, { method: "GET" });
     return jsonResponse({
       gateway: "vex-x402-gateway",
+      version: "1.1.0",
       route: route.path,
       query: q,
       payment_rail: payment.rail,
@@ -421,6 +511,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     ]);
     return jsonResponse({
       gateway: "vex-x402-gateway",
+      version: "1.1.0",
       route: route.path,
       seed: safeSeed,
       payment_rail: payment.rail,
