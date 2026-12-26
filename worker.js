@@ -380,7 +380,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.6.0",
+      version: "1.6.1",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
@@ -415,7 +415,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       openapi: "3.1.0",
       info: {
         title: "vex-x402-gateway",
-        version: "1.6.0",
+        version: "1.6.1",
         description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
       },
       servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
@@ -427,7 +427,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       x402Version: 2,
       service: "vex-x402-gateway",
-      version: "1.1.0",
+      version: "1.6.1",
       payTo: PAY_TO_ADDRESS,
       network: X402_NETWORK,
       asset: X402_ASSET,
@@ -448,7 +448,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   if (method === "GET" && path === "/v1/catalog") {
     return jsonResponse({
       service: "vex-x402-gateway",
-      version: "1.1.0",
+      version: "1.6.1",
       rev_share_policy: "70% builder / 30% gateway",
       endpoints: CATALOG
     });
@@ -650,18 +650,25 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     } catch {
       return jsonResponse({ error: "Invalid JSON body" }, 400);
     }
-    const canonicalize = (v) => {
+    const MAX_DEPTH = 32;
+    const canonicalize = (v, depth = 0) => {
+      if (depth > MAX_DEPTH) throw new RangeError("max_depth_exceeded");
       if (v === null || typeof v !== "object") return JSON.stringify(v);
-      if (Array.isArray(v)) return "[" + v.map(canonicalize).join(",") + "]";
+      if (Array.isArray(v)) return "[" + v.map((x) => canonicalize(x, depth + 1)).join(",") + "]";
       const keys = Object.keys(v).sort();
-      return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalize(v[k])).join(",") + "}";
+      return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalize(v[k], depth + 1)).join(",") + "}";
     };
-    const canonicalJson = canonicalize(parsed);
+    let canonicalJson;
+    try {
+      canonicalJson = canonicalize(parsed);
+    } catch {
+      return jsonResponse({ error: "JSON nesting depth exceeds limit (32)" }, 400);
+    }
     const hashBuf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson));
     const sha256Hex = Array.from(new Uint8Array(hashBuf)).map((b) => b.toString(16).padStart(2, "0")).join("");
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.6.0",
+      version: "1.6.1",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
@@ -682,6 +689,9 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     } catch {
       return jsonResponse({ error: "Invalid JSON body" }, 400);
     }
+    if (Array.isArray(parsed.latencies_ms) && parsed.latencies_ms.length > 10000) {
+      return jsonResponse({ error: "latencies_ms exceeds max 10000 samples" }, 400);
+    }
     const samples = Array.isArray(parsed.latencies_ms)
       ? parsed.latencies_ms.filter((n) => typeof n === "number" && Number.isFinite(n) && n >= 0).sort((a, b) => a - b)
       : [];
@@ -692,7 +702,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     const mean = Number((samples.reduce((a, b) => a + b, 0) / samples.length).toFixed(3));
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.6.0",
+      version: "1.6.1",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
