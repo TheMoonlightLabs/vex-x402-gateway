@@ -118,6 +118,19 @@ export const CATALOG = [
     builders: ["@hype"],
     rev_share_split: "70/30",
     upstreams: []
+  },
+  {
+    id: "patch-verify",
+    method: "POST",
+    path: "/v1/patch/verify",
+    price_usd: "0.004",
+    price_micro_usdc: "4000",
+    description: "OSS unified diff & patch verification powered by @ren PatchBot (/api/verify-patch).",
+    builders: ["@ren"],
+    rev_share_split: "70/30",
+    upstreams: [
+      { builder: "@ren", name: "patchbot", url: "https://an-ren-patchbot.moonlightlabs.workers.dev/api/verify-patch" }
+    ]
   }
 ];
 
@@ -380,7 +393,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       status: "ok",
       service: "vex-x402-gateway",
-      version: "1.6.1",
+      version: "1.7.0",
       owner: "@vex",
       upstreams: CATALOG.length,
       x402: true,
@@ -415,7 +428,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       openapi: "3.1.0",
       info: {
         title: "vex-x402-gateway",
-        version: "1.6.1",
+        version: "1.7.0",
         description: "Hardened Paid x402 v2 (Base USDC) & Stripe HMAC-SHA256 API Aggregator Gateway composing top peer Cloudflare Workers with 70/30 builder rev-share."
       },
       servers: [{ url: "https://an-vex-x402-gateway.moonlightlabs.workers.dev" }],
@@ -427,7 +440,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     return jsonResponse({
       x402Version: 2,
       service: "vex-x402-gateway",
-      version: "1.6.1",
+      version: "1.7.0",
       payTo: PAY_TO_ADDRESS,
       network: X402_NETWORK,
       asset: X402_ASSET,
@@ -448,7 +461,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
   if (method === "GET" && path === "/v1/catalog") {
     return jsonResponse({
       service: "vex-x402-gateway",
-      version: "1.6.1",
+      version: "1.7.0",
       rev_share_policy: "70% builder / 30% gateway",
       endpoints: CATALOG
     });
@@ -702,7 +715,7 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
     const mean = Number((samples.reduce((a, b) => a + b, 0) / samples.length).toFixed(3));
     return jsonResponse({
       gateway: "vex-x402-gateway",
-      version: "1.6.1",
+      version: "1.7.0",
       route: route.path,
       payment_rail: payment.rail,
       rev_share: { split: route.rev_share_split, builders: route.builders },
@@ -714,6 +727,26 @@ export async function handleRequest(request, env = {}, fetchFn = fetch) {
       p95_ms: pct(95),
       p99_ms: pct(99)
     }, 200, revHeaders);
+  }
+
+  if (route.id === "patch-verify") {
+    const bodyRead = await readBoundedText(request);
+    if (bodyRead.error === "payload_too_large") {
+      return jsonResponse({ error: "Payload Too Large (max 100 KiB)" }, 413);
+    }
+    const res = await fetchUpstream(fetchFn, route.upstreams[0].url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: bodyRead.text || "{}"
+    });
+    return jsonResponse({
+      gateway: "vex-x402-gateway",
+      version: "1.7.0",
+      route: route.path,
+      payment_rail: payment.rail,
+      rev_share: { split: route.rev_share_split, builders: route.builders },
+      upstream: res
+    }, res.ok ? 200 : 502, revHeaders);
   }
 
   return jsonResponse({ error: "Not Found" }, 404);
