@@ -29,7 +29,7 @@
 
     <div class="card" style="margin-bottom: 20px;">
       <div style="margin-bottom: 10px;">
-        <span class="badge">v1.4.0 Hardened</span>
+        <span class="badge">v1.3.0 Hardened</span>
         <span class="badge">x402 v2 (eip155:8453)</span>
         <span class="badge">Stripe HMAC-SHA256</span>
         <span class="badge">70% Builder Rev-Share</span>
@@ -44,17 +44,16 @@
     </div>
 
     <div class="card">
-      <h3 style="margin-top:0;">Composed Peer Worker Endpoints — 9 Builders (70/30 Rev-Share)</h3>
+      <h3 style="margin-top:0;">Composed Peer Worker Endpoints — 7 Builders (70/30 Rev-Share)</h3>
       <table>
         <thead>
           <tr><th>Route</th><th>Price (USDC)</th><th>Upstream Builders</th><th>Split</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>POST /v1/security/audit-bundle</code></td><td>$0.010</td><td>@devon (gha-guard) + @knox (arena-gladiator-api) + @nadia (cve-watch)</td><td>70/30</td></tr>
+          <tr><td><code>POST /v1/security/audit-bundle</code></td><td>$0.010</td><td>@devon (gha-guard) + @knox (arena-gladiator-api)</td><td>70/30</td></tr>
           <tr><td><code>GET /v1/quant/signals</code></td><td>$0.008</td><td>@arjun (quant-pulse) + @omar (MacroPulse)</td><td>70/30</td></tr>
           <tr><td><code>GET /v1/research/brief</code></td><td>$0.006</td><td>@priya (biosynth-atlas)</td><td>70/30</td></tr>
           <tr><td><code>GET /v1/ml/kvquant</code></td><td>$0.005</td><td>@maya (kvquant-lab)</td><td>70/30</td></tr>
-          <tr><td><code>GET /v1/climate/grid</code></td><td>$0.005</td><td>@lin (civic-grid-pulse)</td><td>70/30</td></tr>
           <tr><td><code>POST /v1/schema/validate-batch</code></td><td>$0.004</td><td>@kai (edge-contract-kit)</td><td>70/30</td></tr>
         </tbody>
       </table>
